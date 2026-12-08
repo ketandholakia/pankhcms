@@ -18,12 +18,12 @@
         <div class="navbar-brand">
             <a class="navbar-item brand-logo" href="/">
                 @php
-                    $logoPath = setting('logo_path', '/public/assets/tinymce/logo.png');
+                    $logoPath = setting('logo_path', '/assets/pankhcms_logo.png');
             $siteTitle = setting('site_title', 'PankhCMS');
             $logoEnabled = setting('logo_enabled', '1');
             $tagline = setting('site_tagline', '');
             $ctaLabel = setting('header_cta_label', 'Get Quote');
-            $ctaUrl = setting('header_cta_url', '/contact-us');
+            $ctaUrl = safe_url(setting('header_cta_url', '/contact-us'));
         @endphp
         @if($logoEnabled == '1' && $logoPath)
             <img src="{{ $logoPath }}" alt="{{ $siteTitle }}" style="max-height: 48px;">

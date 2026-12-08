@@ -128,4 +128,29 @@ PHP;
         $activeAfterDeactivate = PluginManager::getActivePlugins();
         $this->assertNotContains('test-plugin', $activeAfterDeactivate);
     }
+
+    /**
+     * Fail closed: without a readable plugins table no plugin is active.
+     * The old fallback returned every plugin on disk, so a missing table
+     * or a database error booted deactivated plugins too.
+     */
+    public function test_missing_plugins_table_activates_nothing()
+    {
+        // The dummy plugin exists on disk but is not activated.
+        $this->assertArrayHasKey('test-plugin', PluginManager::discoverAll());
+
+        $schema = DB::schema();
+        $schema->rename('plugins', 'plugins_hidden_for_test');
+        try {
+            $this->assertSame([], PluginManager::getActivePlugins());
+        } finally {
+            $schema->rename('plugins_hidden_for_test', 'plugins');
+        }
+    }
+
+    public function test_deactivated_plugin_on_disk_is_not_active()
+    {
+        $this->assertArrayHasKey('test-plugin', PluginManager::discoverAll());
+        $this->assertNotContains('test-plugin', PluginManager::getActivePlugins());
+    }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Controllers\Admin;
 
+use App\Core\Uploads;
 use Illuminate\Database\Capsule\Manager as Capsule;
 
 class SettingsController
@@ -80,105 +81,26 @@ class SettingsController
         $settingsToUpdate['logo_enabled'] = !empty($data['logo_enabled']) && $data['logo_enabled'] == '1' ? '1' : '0';
         $redirectStatus = 'updated'; // Default success status
 
-        // Define the upload directory for settings-related files
-        $uploadDir = dirname(__DIR__, 3) . '/public/uploads/settings/';
-        if (!is_dir($uploadDir)) {
-            mkdir($uploadDir, 0755, true);
-        }
-
-        $finfo = new \finfo(FILEINFO_MIME_TYPE);
-
-        // Handle Logo Upload
-        if (isset($files['logo_upload']) && $files['logo_upload']['error'] === UPLOAD_ERR_OK) {
-            $logoFile = $files['logo_upload'];
-            if (!isset($logoFile['tmp_name']) || !is_uploaded_file($logoFile['tmp_name'])) {
-                $redirectStatus = 'logo-upload-failed';
-            } else {
-                $maxBytes = 2 * 1024 * 1024; // 2MB
-                if (!empty($logoFile['size']) && (int)$logoFile['size'] > $maxBytes) {
-                    $redirectStatus = 'logo-upload-failed';
-                } else {
-                    $mimeType = (string)($finfo->file($logoFile['tmp_name']) ?: '');
-                    $allowed = [
-                        'image/jpeg' => 'jpg',
-                        'image/png' => 'png',
-                        'image/gif' => 'gif',
-                        'image/webp' => 'webp',
-                    ];
-
-                    if (!isset($allowed[$mimeType])) {
-                        $redirectStatus = 'logo-invalid-type';
-                    } else {
-                        $ext = $allowed[$mimeType];
-                        $newLogoName = 'logo_' . bin2hex(random_bytes(8)) . '.' . $ext;
-                        $targetPath = $uploadDir . $newLogoName;
-
-                        if (move_uploaded_file($logoFile['tmp_name'], $targetPath)) {
-                            $settingsToUpdate['logo_path'] = '/uploads/settings/' . $newLogoName;
-
-                            $oldLogoPath = (string) Capsule::table('settings')->where('key', 'logo_path')->value('value');
-                            if (
-                                $oldLogoPath &&
-                                str_starts_with($oldLogoPath, '/uploads/settings/') &&
-                                !str_contains($oldLogoPath, '..')
-                            ) {
-                                $oldFile = dirname(__DIR__, 3) . '/public' . $oldLogoPath;
-                                if (is_file($oldFile)) {
-                                    unlink($oldFile);
-                                }
-                            }
-                        } else {
-                            $redirectStatus = 'logo-upload-failed';
-                        }
-                    }
-                }
+        // Logo and favicon go through App\Core\Uploads ("logo" and
+        // "favicon" profiles), which sniffs the type, enforces the size
+        // cap and requires images to decode. The replaced file is
+        // deleted only after the new one is stored.
+        foreach (['logo' => 'logo_path', 'favicon' => 'favicon_path'] as $kind => $settingKey) {
+            $file = $files[$kind . '_upload'] ?? null;
+            if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+                continue;
             }
-        }
 
-        // Handle Favicon Upload
-        if (isset($files['favicon_upload']) && $files['favicon_upload']['error'] === UPLOAD_ERR_OK) {
-            $faviconFile = $files['favicon_upload'];
-            if (!isset($faviconFile['tmp_name']) || !is_uploaded_file($faviconFile['tmp_name'])) {
-                $redirectStatus = 'favicon-upload-failed';
-            } else {
-                $maxBytes = 512 * 1024; // 512KB
-                if (!empty($faviconFile['size']) && (int)$faviconFile['size'] > $maxBytes) {
-                    $redirectStatus = 'favicon-upload-failed';
-                } else {
-                    $mimeType = (string)($finfo->file($faviconFile['tmp_name']) ?: '');
-                    $allowed = [
-                        'image/png' => 'png',
-                        'image/x-icon' => 'ico',
-                        'image/vnd.microsoft.icon' => 'ico',
-                    ];
-
-                    if (!isset($allowed[$mimeType])) {
-                        $redirectStatus = 'favicon-invalid-type';
-                    } else {
-                        $ext = $allowed[$mimeType];
-                        $newFaviconName = 'favicon_' . bin2hex(random_bytes(8)) . '.' . $ext;
-                        $targetPath = $uploadDir . $newFaviconName;
-
-                        if (move_uploaded_file($faviconFile['tmp_name'], $targetPath)) {
-                            $settingsToUpdate['favicon_path'] = '/uploads/settings/' . $newFaviconName;
-
-                            $oldFaviconPath = (string) Capsule::table('settings')->where('key', 'favicon_path')->value('value');
-                            if (
-                                $oldFaviconPath &&
-                                str_starts_with($oldFaviconPath, '/uploads/settings/') &&
-                                !str_contains($oldFaviconPath, '..')
-                            ) {
-                                $oldFile = dirname(__DIR__, 3) . '/public' . $oldFaviconPath;
-                                if (is_file($oldFile)) {
-                                    unlink($oldFile);
-                                }
-                            }
-                        } else {
-                            $redirectStatus = 'favicon-upload-failed';
-                        }
-                    }
-                }
+            $stored = Uploads::store($file, $kind);
+            if (!$stored['ok']) {
+                $redirectStatus = in_array($stored['code'], [Uploads::ERR_INVALID_TYPE, Uploads::ERR_INVALID_IMAGE], true)
+                    ? $kind . '-invalid-type'
+                    : $kind . '-upload-failed';
+                continue;
             }
+
+            $settingsToUpdate[$settingKey] = $stored['url'];
+            self::deleteReplacedSettingsFile((string) Capsule::table('settings')->where('key', $settingKey)->value('value'));
         }
 
 
@@ -196,6 +118,19 @@ class SettingsController
             }
         }
 
+        // CTA settings are rendered into href attributes; reject unsafe
+        // URL schemes (javascript:, data:, ...) — an invalid value is
+        // not persisted and the redirect status flags it.
+        foreach (['header_cta_url', 'hero_primary_cta_url', 'hero_secondary_cta_url'] as $urlKey) {
+            if (isset($settingsToUpdate[$urlKey])) {
+                $value = trim((string) $settingsToUpdate[$urlKey]);
+                if ($value !== '' && !\App\Core\HtmlSanitizer::isSafeUrl($value)) {
+                    $redirectStatus = 'invalid-url';
+                    unset($settingsToUpdate[$urlKey]);
+                }
+            }
+        }
+
         // Note: 'show_theme_credit' is now managed from Theme settings.
 
         // Maintenance settings
@@ -209,6 +144,18 @@ class SettingsController
         $settingsToUpdate['contact_map_embed_url'] = isset($data['contact_map_embed_url'])
             ? trim((string) $data['contact_map_embed_url'])
             : '';
+
+        // The map URL renders into an <iframe>: only allowlisted embed
+        // sources (Google Maps embeds) are accepted. An unsafe value is
+        // not persisted — the stored value keeps working — and the
+        // redirect status flags it.
+        if (
+            $settingsToUpdate['contact_map_embed_url'] !== ''
+            && !\App\Core\HtmlSanitizer::isAllowedEmbedUrl($settingsToUpdate['contact_map_embed_url'])
+        ) {
+            $redirectStatus = 'invalid-map-url';
+            unset($settingsToUpdate['contact_map_embed_url']);
+        }
 
         // Update or insert settings in a transaction for atomicity
         Capsule::transaction(function () use ($settingsToUpdate) {
@@ -224,6 +171,21 @@ class SettingsController
         \App\Middleware\PageCache::clear();
 
         \Flight::redirect('/admin/settings?status=' . $redirectStatus);
+    }
+
+    /**
+     * Remove the logo/favicon file a new upload replaced. Only plain
+     * files directly under /uploads/settings/ are ever deleted.
+     */
+    private static function deleteReplacedSettingsFile(string $oldPath): void
+    {
+        if ($oldPath === '' || !str_starts_with($oldPath, '/uploads/settings/') || str_contains($oldPath, '..')) {
+            return;
+        }
+        $oldFile = Uploads::uploadsRoot() . substr($oldPath, strlen('/uploads'));
+        if (is_file($oldFile)) {
+            @unlink($oldFile);
+        }
     }
 
     private static function getBreadcrumbDefaults(): array

@@ -50,14 +50,48 @@ class BackupController
     }
 
     /**
+     * Resolve a backup filename to a real .zip file path inside the
+     * backups directory. Returns null for anything else — missing files,
+     * non-zip names, or traversal attempts that resolve outside the
+     * directory — so callers can 404 without ever touching the file.
+     */
+    private function resolveBackupFile(string $filename): ?string
+    {
+        $filename = basename($filename);
+        if ($filename === '' || strtolower(pathinfo($filename, PATHINFO_EXTENSION)) !== 'zip') {
+            return null;
+        }
+
+        $dirReal = realpath($this->backupDir);
+        if ($dirReal === false) {
+            return null;
+        }
+
+        $fileReal = realpath($dirReal . DIRECTORY_SEPARATOR . $filename);
+        if ($fileReal === false || !is_file($fileReal) || !str_starts_with($fileReal, $dirReal . DIRECTORY_SEPARATOR)) {
+            return null;
+        }
+
+        return $fileReal;
+    }
+
+    private function haltNotFound(): void
+    {
+        // Mirror the CSRF convention: don't exit under PHPUnit so tests
+        // can assert on the 404 response.
+        Flight::halt(404, 'Backup not found', empty(getenv('PHPUNIT_TEST')));
+    }
+
+    /**
      * Download backup
      */
     public function download($filename)
     {
-        $file = $this->backupDir . basename($filename);
+        $file = $this->resolveBackupFile((string) $filename);
 
-        if (!file_exists($file)) {
-            Flight::halt(404, 'Backup not found');
+        if ($file === null) {
+            $this->haltNotFound();
+            return;
         }
 
         header('Content-Type: application/zip');
@@ -71,11 +105,14 @@ class BackupController
      */
     public function delete($filename)
     {
-        $file = $this->backupDir . basename($filename);
+        $file = $this->resolveBackupFile((string) $filename);
 
-        if (file_exists($file)) {
-            unlink($file);
+        if ($file === null) {
+            $this->haltNotFound();
+            return;
         }
+
+        unlink($file);
 
         Flight::redirect('/admin/backups');
     }
@@ -85,15 +122,14 @@ class BackupController
      */
     public function restorePage()
     {
-        $filename = basename((string) ($_GET['file'] ?? ''));
-        $file = $this->backupDir . $filename;
+        $file = $this->resolveBackupFile((string) ($_GET['file'] ?? ''));
 
-        if ($filename === '' || !is_file($file)) {
-            Flight::redirect('/admin/backups?error=backup_not_found');
+        if ($file === null) {
+            $this->haltNotFound();
             return;
         }
 
-        echo Flight::get('blade')->render('admin.backups.restore', ['filename' => $filename]);
+        echo Flight::get('blade')->render('admin.backups.restore', ['filename' => basename($file)]);
     }
 
     /**
@@ -105,13 +141,13 @@ class BackupController
      */
     public function restore()
     {
-        $filename = basename((string) ($_POST['file'] ?? ''));
-        $file = $this->backupDir . $filename;
+        $file = $this->resolveBackupFile((string) ($_POST['file'] ?? ''));
 
-        if ($filename === '' || !is_file($file)) {
-            Flight::redirect('/admin/backups?error=backup_not_found');
+        if ($file === null) {
+            $this->haltNotFound();
             return;
         }
+        $filename = basename($file);
 
         if (($_POST['confirm'] ?? '') !== 'yes') {
             Flight::redirect('/admin/backups/restore?file=' . urlencode($filename) . '&error=confirm');

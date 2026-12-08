@@ -269,7 +269,7 @@
 @endsection
 
 @push('scripts')
-<script src="/assets/tinymce/tinymce.min.js"></script>
+<script src="/assets/admin/mini-editor.js"></script>
 <script>
 
 // Featured image uploader: uploads to /admin/media/upload and fills the URL field
@@ -477,68 +477,19 @@ function syncContentJson() {
   }
 }
 
-function initTinyMCEEditors() {
-  if (!window.tinymce) return;
-
-  tinymce.remove('.wysiwyg-text-block');
+function initMiniEditors() {
+  if (!window.MiniEditor) return;
 
   document.querySelectorAll('.wysiwyg-text-block').forEach((textarea) => {
-    tinymce.init({
-      license_key: 'gpl', // GPL-licensed self-hosted build
-      target: textarea,
-      menubar: false,
-      branding: false,
-      promotion: false,
-      plugins: 'autoresize link lists table image code',
-      toolbar: 'undo redo | blocks | bold italic underline | bullist numlist | link image table | removeformat code',
-      relative_urls: false,
-      convert_urls: false,
-      automatic_uploads: true,
-      file_picker_types: 'image',
-      images_upload_handler: (blobInfo, progress) => new Promise((resolve, reject) => {
-        const formData = new FormData();
-        formData.append('file', blobInfo.blob(), blobInfo.filename());
-
-        const xhr = new XMLHttpRequest();
-        xhr.open('POST', '/admin/media/upload');
-
-        xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable) {
-            progress((e.loaded / e.total) * 100);
-          }
-        };
-
-        xhr.onload = () => {
-          if (xhr.status < 200 || xhr.status >= 300) {
-            reject('Image upload failed with HTTP ' + xhr.status);
-            return;
-          }
-
-          try {
-            const json = JSON.parse(xhr.responseText);
-            const location = json?.location || json?.url || json?.media?.url;
-            if (!location) {
-              reject('Invalid upload response');
-              return;
-            }
-            resolve(location);
-          } catch (error) {
-            reject('Invalid upload response');
-          }
-        };
-
-        xhr.onerror = () => reject('Image upload failed');
-        xhr.send(formData);
-      }),
-      setup: function (editor) {
-        editor.on('init change keyup undo redo', function () {
-          const idx = parseInt(editor.getElement().dataset.blockIndex || '-1', 10);
-          if (!Number.isNaN(idx) && blocks[idx]) {
-            blocks[idx].html = editor.getContent();
-            syncContentJson();
-          }
-        });
-      }
+    MiniEditor.attach(textarea, {
+      uploadUrl: '/admin/media/upload',
+      onChange: (html) => {
+        const idx = parseInt(textarea.dataset.blockIndex || '-1', 10);
+        if (!Number.isNaN(idx) && blocks[idx]) {
+          blocks[idx].html = html;
+          syncContentJson();
+        }
+      },
     });
   });
 }
@@ -557,6 +508,7 @@ function addBlock(type) {
 function render() {
 
   const container = document.getElementById('builder');
+  MiniEditor.detachAll(container);
   container.innerHTML = '';
 
   blocks.forEach((b, i) => {
@@ -576,11 +528,11 @@ function render() {
                         <button type="button" onclick="removeBlock(${i})" class="text-red-500 hover:text-red-700 font-bold">Delete</button>
                      </div>`;
     if (b.type === 'text') {
-      innerHTML += `<textarea class="w-full border p-2 rounded wysiwyg-text-block" data-block-index="${i}" rows="8" oninput="updateBlock(${i}, 'html', this.value)">${b.html || ''}</textarea>`;
+      innerHTML += `<textarea class="w-full border p-2 rounded wysiwyg-text-block" data-block-index="${i}" rows="8" oninput="updateBlock(${i}, 'html', this.value)">${escapeHtml(b.html || '')}</textarea>`;
     }
     if (b.type === 'hero') {
       innerHTML += `<label class="block font-medium text-sm">Title:</label>
-        <input type="text" class="w-full border p-2 rounded" value="${b.title || ''}" oninput="updateBlock(${i}, 'title', this.value)">`;
+        <input type="text" class="w-full border p-2 rounded" value="${escapeHtml(b.title || '')}" oninput="updateBlock(${i}, 'title', this.value)">`;
     }
     if (b.type === 'product_gallery') {
       innerHTML += `<p class="text-sm text-gray-600">Shows published products with <strong>show_in_product_gallery</strong> enabled, sorted by <strong>gallery_order</strong>.</p>`;
@@ -596,7 +548,7 @@ function render() {
 
   // Always sync content_json hidden input with blocks
   syncContentJson();
-  initTinyMCEEditors();
+  initMiniEditors();
 }
 
 function clearDropHighlights() {
@@ -670,15 +622,13 @@ document.getElementById('page-form').addEventListener('submit', () => {
     featuredImagePersistInput.value = (featuredImageInput.value || '').trim();
   }
 
-  if (window.tinymce) {
-    tinymce.triggerSave();
-    document.querySelectorAll('.wysiwyg-text-block').forEach((el) => {
-      const idx = parseInt(el.dataset.blockIndex || '-1', 10);
-      if (!Number.isNaN(idx) && blocks[idx]) {
-        blocks[idx].html = el.value;
-      }
-    });
-  }
+  MiniEditor.saveAll(document.getElementById('builder'));
+  document.querySelectorAll('.wysiwyg-text-block').forEach((el) => {
+    const idx = parseInt(el.dataset.blockIndex || '-1', 10);
+    if (!Number.isNaN(idx) && blocks[idx]) {
+      blocks[idx].html = el.value;
+    }
+  });
   syncContentJson();
 });
 
@@ -729,8 +679,8 @@ function saveTemplate() {
 }
 
 // content_json is emitted as a JSON-encoded JS string with <, >, &, ' and "
-// hex-escaped so a "</script>" sequence inside page data cannot terminate
-// this script element. JSON.parse returns the block array.
+// hex-escaped so a closing script-tag sequence inside page data cannot
+// terminate this script element. JSON.parse returns the block array.
 try {
     blocks = sanitizeBlocks(JSON.parse({!! json_encode($page->content_json ?: '[]', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) !!}));
 } catch (e) {

@@ -6,7 +6,7 @@
 
     <div class="theme-menu-head">
 
-        <a href="{{ $item->url ?: '/' . ($item->page->slug ?? '') }}"
+        <a href="{{ safe_url($item->url ?: '/' . ($item->page->slug ?? '')) }}"
            class="theme-menu-link">
 
             {{ $item->title }}

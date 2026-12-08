@@ -24,7 +24,7 @@ function clean($v) {
     return trim(htmlspecialchars($v ?? '', ENT_QUOTES));
 }
 function envEscape($v) {
-    // The real escaping lives in app/Helpers/functions.php so it can be
+    // The real escaping lives in app/Helpers/core.php so it can be
     // unit tested; see env_escape().
     return env_escape($v);
 }
@@ -54,8 +54,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             die('Admin username, email and password are required.');
         }
 
-        // The composer autoloader also loads app/Helpers/functions.php,
-        // which provides password_policy_errors().
+        // The composer autoloader also loads app/Helpers/functions.php (and
+        // through it security.php, which provides password_policy_errors()).
         require_once $root . '/vendor/autoload.php';
 
         $passwordErrors = password_policy_errors($adminPass);

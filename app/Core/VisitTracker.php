@@ -67,6 +67,11 @@ class VisitTracker
             return;
         }
 
+        // The browser reports location.pathname, which carries the base
+        // path in subdirectory installs (/site/about); slugs and stored
+        // paths are app-relative (/about).
+        $path = app_request_path($path);
+
         $userAgent = strtolower((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''));
         if (self::isBot($userAgent)) {
             return;

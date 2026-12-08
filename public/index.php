@@ -27,16 +27,19 @@ require $root . '/vendor/autoload.php';
 // handler follows the PHPUNIT_TEST no-exit convention; in production
 // it exits right after answering.
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'
-    && rtrim(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/', '/') === '/_v') {
+    && rtrim(app_request_path(), '/') === '/_v') {
     \App\Core\VisitTracker::handleBeacon();
     exit;
 }
 
 \App\Core\Bootstrap::init();
 
-$requestPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
-$isAdminPath = str_starts_with($requestPath, '/admin');
-$isInstallPath = str_starts_with($requestPath, '/install');
+// App-relative path: subdirectory installs (APP_URL=https://host/site)
+// must see /site/admin as /admin, or maintenance mode would 503 the
+// admin panel itself. Sections match on whole segments only.
+$requestPath = app_request_path();
+$isAdminPath = path_in_section($requestPath, '/admin');
+$isInstallPath = path_in_section($requestPath, '/install');
 $isStaticAssetPath = str_starts_with($requestPath, '/assets/')
     || str_starts_with($requestPath, '/themes/')
     || str_starts_with($requestPath, '/uploads/')
@@ -63,7 +66,7 @@ if (!$isAdminPath && !$isInstallPath && !$isStaticAssetPath) {
     // One query for the whole settings table (cached per request).
     $settings = \settings_all();
     $maintenanceMode = (string) ($settings['maintenance_mode'] ?? '0') === '1';
-    $maintenanceMessage = (string) ($settings['maintenance_message'] ?: $maintenanceMessage);
+    $maintenanceMessage = (string) ($settings['maintenance_message'] ?? '') ?: $maintenanceMessage;
     $allowedIpsRaw = (string) ($settings['maintenance_allowed_ips'] ?? '');
     if ($allowedIpsRaw !== '') {
         $parsedIps = array_filter(array_map('trim', explode(',', $allowedIpsRaw)), static function ($ip) {
@@ -89,12 +92,10 @@ if (!$isAdminPath && !$isInstallPath && !$isStaticAssetPath) {
 \Flight::before('start', function () {
     \App\Core\SecurityHeaders::send();
 
-    $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
-    if (str_contains($path, '/admin')) {
-        // Conservative CSP for the admin panel. 'unsafe-inline' is needed
-        // by the bundled TinyMCE editor and the inline admin views; site
-        // pages are left alone because themes embed third-party assets.
-        header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'");
+    if (path_in_section(app_request_path(), '/admin')) {
+        // Conservative CSP for the admin panel; the policy itself lives
+        // in SecurityHeaders::adminContentSecurityPolicy() (unit tested).
+        header('Content-Security-Policy: ' . \App\Core\SecurityHeaders::adminContentSecurityPolicy());
     }
 });
 

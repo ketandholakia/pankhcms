@@ -101,3 +101,8 @@ storage/app/*
 docker-data/
 .docker/
 /public/install/lock
+
+# =========================
+# DDEV local development
+# =========================
+/.ddev/traefik/certs/

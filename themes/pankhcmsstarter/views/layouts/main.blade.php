@@ -42,12 +42,14 @@
 
 {{-- View beacon: cached pages never reach PHP rendering, so the
      layout ships a tiny sendBeacon ping to POST /_v (handled
-     pre-bootstrap in public/index.php). Browsers only. --}}
+     pre-bootstrap in public/index.php). Browsers only. The URL
+     carries the APP_URL base path so subdirectory installs reach
+     the app. --}}
 <script>
 (function () {
     if (/bot|crawl|spider|slurp|curl|wget|headless/i.test(navigator.userAgent)) { return; }
     try {
-        navigator.sendBeacon('/_v', new URLSearchParams({ p: location.pathname }));
+        navigator.sendBeacon(@json(app_url_path('/_v')), new URLSearchParams({ p: location.pathname }));
     } catch (e) { /* analytics must never break the page */ }
 })();
 </script>

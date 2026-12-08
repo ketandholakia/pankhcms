@@ -154,13 +154,13 @@ class AdminMissingViewsTest extends TestCase
 
     /**
      * The .gitignore rewrite must not ignore source directories: the
-     * TinyMCE media plugin (swallowed by the old bare `media/` rule) and
-     * the new views/admin/media directory must both be trackable.
+     * admin mini editor asset (swallowed by the old bare `media/` rule)
+     * and the new views/admin/media directory must both be trackable.
      */
     public function test_gitignore_no_longer_swallows_source_directories()
     {
         $repoRoot = dirname(__DIR__, 2);
-        $this->assertFileExists($repoRoot . '/public/assets/tinymce/plugins/media/plugin.min.js');
+        $this->assertFileExists($repoRoot . '/public/assets/admin/mini-editor.js');
 
         // This probe shells out to git; minimal PHP images (e.g. the
         // php:8.2-cli container) have no git binary — skip rather than
@@ -185,7 +185,7 @@ class AdminMissingViewsTest extends TestCase
         // check-ignore -q accepts exactly one pathname; probe each source
         // path separately. Exit 1 = not ignored; 0 = ignored (bad).
         foreach ([
-            'public/assets/tinymce/plugins/media/index.js',
+            'public/assets/admin/mini-editor.js',
             'views/admin/media/index.blade.php',
         ] as $path) {
             $exitCode = 0;

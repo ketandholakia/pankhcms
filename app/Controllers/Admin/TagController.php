@@ -47,7 +47,7 @@ class TagController
         }
     }
 
-    public function update(int $id): void
+    public function update($id): void
     {
         $tag   = $this->findOrAbort($id);
         $input = $this->getValidatedInput(isUpdate: true);
@@ -66,7 +66,7 @@ class TagController
         }
     }
 
-    public function destroy(int $id): void
+    public function destroy($id): void
     {
         $tag = $this->findOrAbort($id);
 

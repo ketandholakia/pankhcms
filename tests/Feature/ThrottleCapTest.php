@@ -98,7 +98,7 @@ class ThrottleCapTest extends TestCase
             'the retention job must also bound the throttle directory'
         );
 
-        $helpers = file_get_contents(dirname(__DIR__, 2) . '/app/Helpers/functions.php');
+        $helpers = file_get_contents(dirname(__DIR__, 2) . '/app/Helpers/login_throttle.php');
         $this->assertStringContainsString(
             'login_throttle_enforce_cap();',
             $helpers,

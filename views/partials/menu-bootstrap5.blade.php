@@ -4,7 +4,7 @@
 
 <li class="list-group-item px-0 {{ count($item->children) ? 'has-children' : '' }}">
 
-    <a class="text-decoration-none" href="{{ $item->url ?: '/' . ($item->page->slug ?? '') }}">
+    <a class="text-decoration-none" href="{{ safe_url($item->url ?: '/' . ($item->page->slug ?? '')) }}">
         {{ $item->title }}
         @if(count($item->children))
             <span class="badge bg-secondary ms-2">{{ count($item->children) }}</span>

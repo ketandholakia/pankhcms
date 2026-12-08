@@ -2,69 +2,59 @@
 
 namespace App\Controllers\Admin;
 
+use App\Core\Uploads;
+
 class UploadController
 {
     public static function image()
     {
         header('Content-Type: application/json; charset=utf-8');
 
-        if (!isset($_FILES['file']) || !isset($_FILES['file']['error'])) {
-            http_response_code(400);
-            echo json_encode(['error' => 'No file']);
+        $result = self::storeImage($_FILES['file'] ?? null, true);
+
+        if (!$result['ok']) {
+            http_response_code($result['status']);
+            echo json_encode(['error' => $result['error']]);
             return;
         }
 
-        $file = $_FILES['file'];
-        if ($file['error'] !== UPLOAD_ERR_OK) {
-            http_response_code(400);
-            echo json_encode(['error' => 'Upload error']);
-            return;
+        echo json_encode(['url' => $result['url']]);
+    }
+
+    /**
+     * Store a file that is already on disk (not a PHP upload) through the
+     * editor rules. Kept so tests can drive the endpoint's logic with
+     * temp files.
+     *
+     * @return array{ok: bool, status: int, error?: string, url?: string}
+     */
+    public static function storeUploadedImage(string $tmpPath, array $file): array
+    {
+        return self::storeImage(['tmp_name' => $tmpPath] + $file, false);
+    }
+
+    /**
+     * Validate and store an editor image (App\Core\Uploads "editor"
+     * profile), then register it in the media library so it shows up in
+     * the grid and is covered by the "still in use" delete guard. If the
+     * record cannot be created the file would be an orphan the media
+     * grid can never manage — remove it and fail the upload.
+     */
+    private static function storeImage(?array $file, bool $requireUploadedFile): array
+    {
+        $stored = Uploads::store($file, 'editor', $requireUploadedFile);
+        if (!$stored['ok']) {
+            return $stored;
         }
 
-        if (!isset($file['tmp_name']) || !is_uploaded_file($file['tmp_name'])) {
-            http_response_code(400);
-            echo json_encode(['error' => 'Invalid upload']);
-            return;
+        try {
+            MediaController::recordUpload($file, $stored);
+        } catch (\Throwable $e) {
+            @unlink($stored['path']);
+            error_log('Editor upload: failed to create media record: ' . $e->getMessage());
+            return ['ok' => false, 'status' => 500, 'error' => 'Failed to save'];
         }
 
-        $maxBytes = 5 * 1024 * 1024; // 5MB
-        if (!empty($file['size']) && (int)$file['size'] > $maxBytes) {
-            http_response_code(413);
-            echo json_encode(['error' => 'File too large']);
-            return;
-        }
-
-        $finfo = new \finfo(FILEINFO_MIME_TYPE);
-        $mimeType = (string)($finfo->file($file['tmp_name']) ?: '');
-        $allowed = [
-            'image/jpeg' => 'jpg',
-            'image/png' => 'png',
-            'image/gif' => 'gif',
-            'image/webp' => 'webp',
-        ];
-
-        if (!isset($allowed[$mimeType])) {
-            http_response_code(400);
-            echo json_encode(['error' => 'Invalid type']);
-            return;
-        }
-
-        $ext = $allowed[$mimeType];
-        $name = bin2hex(random_bytes(16)) . '.' . $ext;
-
-        $dir = dirname(__DIR__, 3) . '/public/uploads/editor/';
-        if (!is_dir($dir)) {
-            mkdir($dir, 0755, true);
-        }
-
-        $path = $dir . $name;
-        if (!move_uploaded_file($file['tmp_name'], $path)) {
-            http_response_code(500);
-            echo json_encode(['error' => 'Failed to save']);
-            return;
-        }
-
-        $url = '/uploads/editor/' . $name;
-        echo json_encode(['url' => $url]);
+        return ['ok' => true, 'status' => 200, 'url' => $stored['url']];
     }
 }

@@ -59,8 +59,20 @@ class ContactFormTest extends TestCase
     private function callSubmit(array $data): void
     {
         $this->submitRequest($data);
-        \Flight::response()->status(200);
+        \Flight::response()->status(200)->clearBody();
         \App\Controllers\ContactController::submit();
+    }
+
+    private function assertFreshCaptchaInSession(): string
+    {
+        // Every submission attempt (failed or successful) leaves a fresh,
+        // numeric expected answer in the session.
+        $this->assertArrayHasKey('contact_captcha_expected', $_SESSION);
+        $expected = (string) $_SESSION['contact_captcha_expected'];
+        $this->assertNotSame('', $expected);
+        $this->assertSame($expected, (string) (int) $expected, 'expected captcha must be numeric');
+
+        return $expected;
     }
 
     public function test_happy_path_creates_message()
@@ -81,7 +93,13 @@ class ContactFormTest extends TestCase
         $this->assertSame('Jane Doe', $message->name);
         // Privacy default: the stored IP is anonymized (last octet removed).
         $this->assertSame('203.0.113.x', $message->ip);
-        $this->assertArrayNotHasKey('contact_captcha_expected', $_SESSION);
+        // The answered question is spent; a fresh one waits in the session
+        // and travels to the form in the success JSON.
+        $expected = $this->assertFreshCaptchaInSession();
+        $body = json_decode((string) \Flight::response()->getBody(), true);
+        $this->assertIsArray($body);
+        $this->assertArrayHasKey('captcha', $body);
+        $this->assertSame((int) $expected, (int) $body['captcha']['a'] + (int) $body['captcha']['b']);
     }
 
     public function test_wrong_captcha_is_rejected()
@@ -96,8 +114,73 @@ class ContactFormTest extends TestCase
 
         $this->assertSame(422, \Flight::response()->status());
         $this->assertSame(0, ContactMessage::count());
-        // The expected captcha stays valid for a retry
-        $this->assertSame('7', $_SESSION['contact_captcha_expected'] ?? null);
+        // The old guess is burned, but the session immediately holds a
+        // fresh numeric question (surfaced to the form via JSON).
+        $expected = $this->assertFreshCaptchaInSession();
+        $body = json_decode((string) \Flight::response()->getBody(), true);
+        $this->assertIsArray($body);
+        $this->assertArrayHasKey('captcha', $body);
+        $this->assertSame((int) $expected, (int) $body['captcha']['a'] + (int) $body['captcha']['b']);
+    }
+
+    public function test_wrong_guess_then_correct_new_answer_succeeds()
+    {
+        // First attempt: wrong answer.
+        $this->callSubmit([
+            'name' => 'Jane Doe',
+            'email' => 'jane2@example.com',
+            'message' => 'Hello',
+            'captcha' => '999',
+            'website' => '',
+        ]);
+        $this->assertSame(422, \Flight::response()->status());
+
+        // The 422 response carries the fresh question; the session holds
+        // its expected answer. Submitting with THAT value succeeds —
+        // the retry loop works without a page reload. (Using the session
+        // value keeps this test immune to the random answer coinciding
+        // with the old one.)
+        $freshExpected = $this->assertFreshCaptchaInSession();
+
+        $this->callSubmit([
+            'name' => 'Jane Doe',
+            'email' => 'jane2@example.com',
+            'message' => 'Hello',
+            'captcha' => $freshExpected,
+            'website' => '',
+        ]);
+
+        $this->assertSame(200, \Flight::response()->status());
+        $this->assertSame(1, ContactMessage::count());
+        $this->assertFreshCaptchaInSession();
+    }
+
+    public function test_array_payload_returns_422_not_500()
+    {
+        $this->callSubmit([
+            'name' => ['injected', 'array'],
+            'email' => 'jane@example.com',
+            'message' => 'Hello',
+            'captcha' => '7',
+            'website' => '',
+        ]);
+
+        $this->assertSame(422, \Flight::response()->status());
+        $this->assertSame(0, ContactMessage::count());
+    }
+
+    public function test_oversized_fields_are_rejected()
+    {
+        $this->callSubmit([
+            'name' => 'Jane Doe',
+            'email' => 'jane4@example.com',
+            'message' => str_repeat('a', 5001),
+            'captcha' => '7',
+            'website' => '',
+        ]);
+
+        $this->assertSame(422, \Flight::response()->status());
+        $this->assertSame(0, ContactMessage::count());
     }
 
     public function test_missing_captcha_is_rejected()

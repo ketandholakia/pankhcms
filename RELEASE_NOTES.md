@@ -3,6 +3,37 @@
 This is a release candidate. It has not been tagged or published; the
 version label is proposed and may change before the actual tag.
 
+## Unreleased
+
+- **Helper functions split by topic.** The 1,000-line `app/Helpers/functions.php` is now a loader that requires `core.php`, `content.php`, `security.php`, `login_throttle.php`, `settings.php`, `theme.php` and `seo.php` from the same directory. Every function moved unchanged (same names, same `function_exists()` guards), and composer's `files` autoload still points at `functions.php`, so no `composer dump-autoload` is needed and nothing calling the helpers changes. One latent bug fixed on the way: `setting_cache_dir()` was guarded by `function_exists('setting')`, so a plugin or environment that pre-defined `setting()` would have silently lost `setting_cache_dir()`. **Deploy the new topic files together with `functions.php`** — the loader fails fast if one is missing.
+- **One upload path for every admin upload.** Editor images, the media library, slider images, the site logo and the favicon each had their own validation code, and the rules had drifted: slider images were checked by the *client's file extension only* (no content sniffing), and only editor images had to actually decode. All five now go through `App\Core\Uploads::store()` with a named profile (`Uploads::PROFILES`): the type is sniffed from the file contents, the stored extension comes from the allowlist, the size cap is checked against the file on disk, every image must decode (`getimagesize`), and files are written with random names and 0644 permissions. Behaviour changes: slider uploads are now content-checked (10 MB cap) and report failed saves (`?status=upload-failed`) instead of silently saving a slide without its image; media-library images must now decode; PHP upload errors on logo/favicon/slider (e.g. over `upload_max_filesize`) are reported instead of ignored. Per-profile types and caps are otherwise unchanged (editor 5 MB images; media 20 MB images + PDF; logo 2 MB images; favicon 512 KB PNG/ICO). `MediaController::recordUpload()` now takes the `$_FILES` entry and the `Uploads::store()` result.
+- **Plugin loading fails closed.** `PluginManager::getActivePlugins()` used to fall back to *every* plugin directory on disk when the `plugins` table was missing or the query failed, so a database hiccup (or a not-yet-migrated install) booted deactivated plugins too. It now returns no plugins in those cases and logs the error; only rows with `active = 1` ever boot. Installs that have run `php scripts/migrate.php` are unaffected.
+- **Subdirectory installs: admin no longer locked out by maintenance mode.** `public/index.php` matched `/admin` and `/install` against the raw request URI, so with `APP_URL=https://host/site` the admin panel at `/site/admin` was treated as a public page and answered with the maintenance 503. Paths are now resolved relative to the `APP_URL` base path (new `app_request_path()` helper, shared with the page cache) and sections match whole segments (`path_in_section()`), so the admin CSP is also no longer sent on public pages such as `/administration`. The page cache's base-path strip is now segment-aware too (`/sitemap` is no longer read as `/site` + `map`).
+- **Subdirectory installs: page views are counted again.** The view beacon posted to `/_v` at the domain root, outside a subdirectory install, so no views were recorded. The layouts now post to `@json(app_url_path('/_v'))` (e.g. `/site/_v`), `public/index.php` matches the beacon on the app-relative path, and `VisitTracker::handleBeacon()` strips the base path from the reported `location.pathname` so the slug lookup and stored `path` stay app-relative. **Custom themes** that copied the old snippet should replace `sendBeacon('/_v', …)` with `sendBeacon(@json(app_url_path('/_v')), …)`. Clear `storage/cache/pages/` after updating so cached pages pick up the new snippet.
+- **Iframe embeds allowed for YouTube, Vimeo and Google Maps only.** The allowlist sanitizer now keeps `<iframe>` when the `src` is an https URL on an exact allowlisted host with the required path (`/embed/` for YouTube, `/video/` for Vimeo, `/maps/embed` for Google Maps). Allowed embeds keep only `src`/`title`/`width`/`height`/`allowfullscreen`; `loading="lazy"`, `referrerpolicy` and a fixed `sandbox` are always forced; `srcdoc`, `style`, `allow` and event handlers are stripped. Everything else (any other host, http, protocol-relative URLs, user info, non-default ports, wrong paths) is removed entirely, and `<form>`, `<svg>`, `<object>`, `<embed>`, `<style>` remain stripped.
+- **Contact map URL validation.** `contact_map_embed_url` is validated against the embed allowlist when saved (rejected with a settings message; the stored value keeps working) and again when shared to views (an unsafe value renders as no map). The built-in default changed from the legacy `maps.google.com/maps?q=...&output=embed` form to `https://www.google.com/maps/embed?pb=...`.
+- **Admin CSP frame-src widened for embed previews.** The admin panel's `frame-src` now includes the allowed embed origins so previews render in the editor. Public site headers are unchanged (no CSP on public pages).
+- **Bundled editor removed.** The 13 MB third-party editor bundle under
+  `public/assets/tinymce/` is gone, replaced by a tiny dependency-free
+  editor (`public/assets/admin/mini-editor.js`) with upload, link and
+  source-view support. **On existing installs delete `public/assets/tinymce/`**
+  after updating. Not carried over: the table button and rich-text
+  (HTML) pasting — paste is plain-text only; tables keep rendering but
+  can no longer be created in the builder. Embeds are pasted via the
+  HTML source view.
+- **Contact captcha refresh without reload.** Every submission response
+  now carries a fresh math question in its JSON; the form updates the
+  question in place after a wrong guess or a successful send, and each
+  question can be answered at most once.
+- **Editor-upload delete fix.** Deleting an image uploaded through the
+  page-builder editor now removes the real file from
+  `public/uploads/editor/` (the delete path previously only looked in
+  `public/uploads/media/`), with the same "still in use" guard and
+  realpath containment.
+- **Page-builder escaping fix.** Block HTML and hero titles are escaped
+  when interpolated into the builder DOM, so content containing markup
+  can no longer break out of its textarea/input during editing.
+
 ## Highlights
 
 - **Automatic recovery from failed database restores.** Every restore

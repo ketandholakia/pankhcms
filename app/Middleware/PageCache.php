@@ -301,17 +301,7 @@ class PageCache
      */
     protected static function requestPath(): string
     {
-        $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
-
-        $basePath = rtrim((string) (parse_url((string) env('APP_URL', ''), PHP_URL_PATH) ?? ''), '/');
-        if ($basePath !== '' && $basePath !== '/' && str_starts_with($path, $basePath)) {
-            $path = substr($path, strlen($basePath));
-            if ($path === '') {
-                $path = '/';
-            }
-        }
-
-        return $path;
+        return \app_request_path();
     }
 
     /**

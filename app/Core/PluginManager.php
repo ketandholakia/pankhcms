@@ -65,15 +65,26 @@ class PluginManager
         return $found;
     }
 
+    /**
+     * Slugs of the plugins marked active in the `plugins` table.
+     *
+     * Fails closed: when the table is missing (fresh install, before
+     * migrations) or the query fails, NO plugin is active. Plugin code
+     * runs with full application privileges, so a database hiccup must
+     * never boot every plugin on disk — including deactivated ones.
+     */
     public static function getActivePlugins(): array
     {
         try {
-            if (class_exists('Illuminate\\Database\\Capsule\\Manager') && \Illuminate\Database\Capsule\Manager::schema()->hasTable('plugins')) {
-                return \Illuminate\Database\Capsule\Manager::table('plugins')->where('active', 1)->pluck('slug')->toArray();
+            $capsule = \Illuminate\Database\Capsule\Manager::class;
+            if (!class_exists($capsule) || !$capsule::schema()->hasTable('plugins')) {
+                return [];
             }
+            return $capsule::table('plugins')->where('active', 1)->pluck('slug')->toArray();
         } catch (\Throwable $e) {
+            error_log('PluginManager: could not read active plugins, booting none: ' . $e->getMessage());
+            return [];
         }
-        return array_keys(self::discoverAll());
     }
 
     public static function instantiate(array $meta)

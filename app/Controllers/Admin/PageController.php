@@ -82,10 +82,15 @@ class PageController
         }
 
         if (!empty($search)) {
-            $query = $query->where(function ($q) use ($search) {
-                $q->where('title', 'like', "%{$search}%")
-                  ->orWhere('slug', 'like', "%{$search}%")
-                  ->orWhere('content_json', 'like', "%{$search}%");
+            // Literal-match the search term: escape_like + an explicit
+            // ESCAPE clause (portable across SQLite and MySQL) keep %, _
+            // and \ from acting as wildcards. content_json is
+            // deliberately not searched — it is an unindexed JSON blob,
+            // so a LIKE over it is a full-table scan.
+            $like = '%' . escape_like((string) $search) . '%';
+            $query = $query->where(function ($q) use ($like) {
+                $q->whereRaw("title LIKE ? ESCAPE '|'", [$like])
+                  ->orWhereRaw("slug LIKE ? ESCAPE '|'", [$like]);
             });
         }
 
@@ -154,7 +159,7 @@ class PageController
         }
     }
 
-    public function edit(int $id): void
+    public function edit($id): void
     {
         $page = $this->findOrAbort($id);
 
@@ -164,7 +169,7 @@ class PageController
         ));
     }
 
-    public function update(int $id): void
+    public function update($id): void
     {
         $page  = $this->findOrAbort($id);
         $input = $this->getValidatedInput(isUpdate: true);
@@ -217,7 +222,7 @@ class PageController
         }
     }
 
-    public function destroy(int $id): void
+    public function destroy($id): void
     {
         $page = $this->findOrAbort($id);
 
