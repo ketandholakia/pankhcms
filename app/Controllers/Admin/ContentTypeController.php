@@ -61,14 +61,14 @@ class ContentTypeController
         }
     }
 
-    public function edit(int $id): void
+    public function edit($id): void
     {
         $type = $this->findOrAbort($id);
         $fields = $type->fields()->orderBy('sort_order')->get();
         $this->renderView('admin.content_types.edit', compact('type', 'fields'));
     }
 
-    public function update(int $id): void
+    public function update($id): void
     {
         $type = $this->findOrAbort($id);
 
@@ -98,7 +98,7 @@ class ContentTypeController
         }
     }
 
-    public function saveFields(int $id): void
+    public function saveFields($id): void
     {
         $type = $this->findOrAbort($id);
         $payload = (array) Flight::request()->data->getData();
@@ -137,7 +137,7 @@ class ContentTypeController
         Flight::redirect("/admin/content-types/{$id}/edit?fields_updated=1");
     }
 
-    public function destroy(int $id): void
+    public function destroy($id): void
     {
         $type = $this->findOrAbort($id);
 

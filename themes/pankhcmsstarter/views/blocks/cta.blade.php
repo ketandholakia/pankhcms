@@ -1,4 +1,5 @@
 <section class="block-cta">
-    <h3>{{ $block->title }}</h3>
-    <p>{!! $block->content !!}</p>
+    @php($blockHtml = $block->content ?? ($data['text'] ?? ''))
+    <h3>{{ $block->title ?? ($data['title'] ?? '') }}</h3>
+    <p>{!! sanitize_html(is_string($blockHtml) ? $blockHtml : '') !!}</p>
 </section>

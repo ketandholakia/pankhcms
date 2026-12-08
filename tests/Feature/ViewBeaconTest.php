@@ -118,6 +118,55 @@ class ViewBeaconTest extends TestCase
         $this->assertSame('203.0.113.x', $row->ip, 'only the anonymized IP may be persisted');
     }
 
+    public function test_beacon_strips_the_base_path_in_subdirectory_installs()
+    {
+        $appUrlBackup = $_ENV['APP_URL'] ?? null;
+        $_ENV['APP_URL'] = 'https://example.com/site';
+
+        try {
+            $page = $this->makePage();
+            $_SERVER['HTTP_USER_AGENT'] = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0';
+            $_SERVER['REQUEST_METHOD'] = 'POST';
+            // location.pathname in a subdirectory install includes the base.
+            $_POST = ['p' => '/site/' . $page->slug];
+
+            VisitTracker::handleBeacon();
+        } finally {
+            if ($appUrlBackup === null) {
+                unset($_ENV['APP_URL']);
+            } else {
+                $_ENV['APP_URL'] = $appUrlBackup;
+            }
+        }
+
+        $row = DB::table('page_views')
+            ->where('page_id', $page->id)
+            ->where('ip', '203.0.113.x')
+            ->first();
+
+        $this->assertNotNull($row, 'a subdirectory beacon must resolve the page by its slug');
+        $this->assertSame('/' . $page->slug, $row->path, 'stored paths are app-relative');
+    }
+
+    public function test_beacon_url_carries_the_base_path()
+    {
+        $appUrlBackup = $_ENV['APP_URL'] ?? null;
+
+        try {
+            $_ENV['APP_URL'] = 'https://example.com/site/';
+            $this->assertSame('/site/_v', app_url_path('/_v'));
+
+            $_ENV['APP_URL'] = 'https://example.com';
+            $this->assertSame('/_v', app_url_path('/_v'));
+        } finally {
+            if ($appUrlBackup === null) {
+                unset($_ENV['APP_URL']);
+            } else {
+                $_ENV['APP_URL'] = $appUrlBackup;
+            }
+        }
+    }
+
     public function test_beacon_accepts_a_json_body()
     {
         $_SERVER['HTTP_USER_AGENT'] = 'Mozilla/5.0 (X11; Linux) Firefox/128.0';
@@ -220,7 +269,11 @@ class ViewBeaconTest extends TestCase
             dirname(__DIR__, 2) . '/views/layouts/site.blade.php',
         ] as $layout) {
             $src = file_get_contents($layout);
-            $this->assertStringContainsString("sendBeacon('/_v'", $src, "$layout must inject the view beacon");
+            $this->assertStringContainsString(
+                "sendBeacon(@json(app_url_path('/_v'))",
+                $src,
+                "$layout must inject the base-path-aware view beacon"
+            );
         }
 
         $index = file_get_contents(dirname(__DIR__, 2) . '/public/index.php');
@@ -277,7 +330,9 @@ class ViewBeaconTest extends TestCase
         }
 
         // The rendered page must carry the beacon...
-        $this->assertStringContainsString("sendBeacon('/_v'", $html, 'rendered page must include the beacon script');
+        // Blade's @json uses these flags, so "/" renders as "\/".
+        $beaconUrl = json_encode(app_url_path('/_v'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT);
+        $this->assertStringContainsString('sendBeacon(' . $beaconUrl, $html, 'rendered page must include the beacon script');
 
         // ...and the beacon it triggers writes the ONLY row.
         $_SERVER['REQUEST_METHOD'] = 'POST';

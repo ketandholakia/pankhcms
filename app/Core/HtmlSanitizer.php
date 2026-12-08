@@ -8,15 +8,39 @@ namespace App\Core;
  * Only safe tags and attributes survive; URL attributes are restricted to
  * http, https, mailto and tel schemes (relative URLs are kept). Event
  * handlers, scripts, styles and other active content are removed.
+ *
+ * <iframe> is the one deliberate exception: embeds from a NARROW https
+ * host+path allowlist (YouTube, Vimeo, Google Maps) survive with every
+ * attribute except src/title/width/height/allowfullscreen stripped and
+ * loading/referrerpolicy/sandbox forced. Every other iframe is removed
+ * entirely. Forms, objects, embeds and styles stay removed.
  */
 class HtmlSanitizer
 {
     /** Tags removed together with their content. */
     private const DROP_WITH_CONTENT = [
-        'script', 'style', 'iframe', 'object', 'embed', 'noscript',
+        'script', 'style', 'object', 'embed', 'noscript',
         'template', 'svg', 'math', 'title', 'head', 'form', 'base', 'meta',
         'link', 'applet', 'frame', 'frameset', 'xmp', 'plaintext',
     ];
+
+    /**
+     * The only embed sources a surviving <iframe> may point at: exact
+     * lowercased host => required path prefix. https URLs only — extend
+     * here to allow a new embed provider (and mirror it in
+     * SecurityHeaders::adminContentSecurityPolicy's frame-src so admin
+     * previews keep working).
+     */
+    private const EMBED_HOSTS = [
+        'www.youtube.com' => '/embed/',
+        'youtube.com' => '/embed/',
+        'www.youtube-nocookie.com' => '/embed/',
+        'player.vimeo.com' => '/video/',
+        'www.google.com' => '/maps/embed',
+    ];
+
+    /** The only attributes a surviving <iframe> keeps from the author. */
+    private const EMBED_ATTRS = ['src', 'title', 'width', 'height', 'allowfullscreen'];
 
     /** Tags kept as-is. Unknown tags are unwrapped (children kept). */
     private const ALLOWED_TAGS = [
@@ -29,6 +53,7 @@ class HtmlSanitizer
         'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
         'caption', 'colgroup', 'col',
         'video', 'audio', 'track', 'details', 'summary', 'time', 'address',
+        'iframe',
     ];
 
     /** Attributes allowed on every element. */
@@ -38,6 +63,7 @@ class HtmlSanitizer
     private const TAG_ATTRS = [
         'a' => ['href', 'target', 'rel', 'name', 'hreflang'],
         'img' => ['src', 'srcset', 'sizes', 'alt', 'width', 'height', 'loading', 'decoding'],
+        'iframe' => ['src', 'title', 'width', 'height', 'allowfullscreen'],
         'source' => ['src', 'srcset', 'sizes', 'media', 'type'],
         'video' => ['src', 'poster', 'width', 'height', 'controls', 'preload', 'muted', 'loop'],
         'audio' => ['src', 'controls', 'preload', 'loop'],
@@ -151,6 +177,31 @@ class HtmlSanitizer
 
         self::sanitizeAttributes($node, $tag);
 
+        // iframes are the single embed exception: only allowlisted hosts
+        // and paths survive, with a fixed attribute set and forced
+        // security attributes. Everything else about the tag is dropped.
+        if ($tag === 'iframe') {
+            if (!self::isAllowedEmbedUrl((string) $node->getAttribute('src'))) {
+                $node->parentNode?->removeChild($node);
+                return;
+            }
+
+            foreach (iterator_to_array($node->attributes ?? []) as $attr) {
+                if (!in_array(strtolower($attr->nodeName), self::EMBED_ATTRS, true)) {
+                    $node->removeAttributeNode($attr);
+                }
+            }
+            $node->setAttribute('loading', 'lazy');
+            $node->setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+            $node->setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation allow-popups');
+
+            // An iframe never renders its children.
+            while ($node->firstChild !== null) {
+                $node->removeChild($node->firstChild);
+            }
+            return;
+        }
+
         // Iterate a copy: children may be removed while walking.
         $children = iterator_to_array($node->childNodes ?? []);
         foreach ($children as $child) {
@@ -173,7 +224,13 @@ class HtmlSanitizer
             }
 
             if (in_array($name, self::URL_ATTRS, true)) {
-                if (!self::isSafeUrl($value)) {
+                // srcset is a comma-separated list of "url descriptor"
+                // candidates — every candidate must pass the scheme
+                // check individually.
+                $safe = $name === 'srcset'
+                    ? self::isSafeSrcset($value)
+                    : self::isSafeUrl($value);
+                if (!$safe) {
                     $node->removeAttributeNode($attr);
                     continue;
                 }
@@ -207,6 +264,89 @@ class HtmlSanitizer
         }
 
         // "//host" inherits the page scheme; everything else is relative.
+        return true;
+    }
+
+    /**
+     * Whether $url may be used as an <iframe> embed source: an https URL
+     * whose exact lowercased host and path prefix both match the
+     * EMBED_HOSTS allowlist. Rejects http, protocol-relative, javascript:,
+     * data:, blob:, userinfo (user@host), non-default ports, and any URL
+     * carrying whitespace or control characters. Used by the sanitizer's
+     * iframe handling and reusable by views/controllers (e.g. the contact
+     * map setting).
+     */
+    public static function isAllowedEmbedUrl(string $url): bool
+    {
+        $url = trim($url);
+        if ($url === '') {
+            return false;
+        }
+
+        // Whitespace or control characters anywhere inside the URL are a
+        // parser-confusion vector — reject outright.
+        if (preg_match('/[\x00-\x20\x7f]/', $url)) {
+            return false;
+        }
+
+        $parts = parse_url($url);
+        if (!is_array($parts)) {
+            return false;
+        }
+
+        // https only: no http, no protocol-relative "//host", no other
+        // schemes (javascript:, data:, blob: ...).
+        if (strtolower((string) ($parts['scheme'] ?? '')) !== 'https') {
+            return false;
+        }
+
+        // Credentials and non-default ports never belong on an embed.
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            return false;
+        }
+        if (isset($parts['port'])) {
+            return false;
+        }
+
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        if ($host === '' || preg_match('/[\x00-\x20\x7f]/', $host)) {
+            return false;
+        }
+
+        $path = (string) ($parts['path'] ?? '');
+        foreach (self::EMBED_HOSTS as $allowedHost => $pathPrefix) {
+            if ($host === $allowedHost && str_starts_with($path, $pathPrefix)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Validate a srcset value: it is a comma-separated list of
+     * "url [descriptor]" candidates (e.g. "a.png 480w, b.png 2x"), and
+     * EVERY candidate must individually pass the URL scheme check —
+     * checking only the first would leave "a.png, javascript:..." live.
+     */
+    public static function isSafeSrcset(string $value): bool
+    {
+        foreach (explode(',', $value) as $candidate) {
+            $candidate = trim($candidate);
+            if ($candidate === '') {
+                return false;
+            }
+
+            // The URL is the first whitespace-separated token; the rest
+            // ("480w", "2x", ...) is the descriptor.
+            $parts = preg_split('/\s+/', $candidate) ?: [];
+            $url = $parts[0] ?? '';
+
+            if (!self::isSafeUrl($url)) {
+                return false;
+            }
+        }
+
         return true;
     }
 

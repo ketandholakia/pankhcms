@@ -52,6 +52,14 @@ Follow these rules for naming new blocks to ensure compatibility and predictabil
 | Short & Specific | `cta_box`, `team_grid` | `my_custom_super_block_v2` | Easier to read in code and admin UI. |
 | Reserve `__` prefix | `__custom_fields` (System only) | `__hero_banner` | Avoids collision with internal metadata blocks. |
 
+### Forms cannot be embedded in blocks
+
+Block content always passes through the allowlist sanitizer (`App\Core\HtmlSanitizer`), which removes `<form>`, `<svg>`, `<object>`, `<embed>`, `<style>` and `<script>` tags together with their content. This is deliberate: a live form inside an arbitrary block would force PHP sessions on anonymous page views and defeat the full-page cache (the cache skips any page containing CSRF or captcha fields).
+
+If a block should lead visitors to a form (contact, quote request, ...), render a heading, the sanitized text, and a link to the dedicated page instead — e.g. `<a href="{{ safe_url('/contact') }}">Contact us</a>` (the contact page's live form is served by the `/contact` route, never inside block markup).
+
+Allowed embeds: `<iframe>` survives sanitization only for YouTube, Vimeo and Google Maps sources (see `App\Core\HtmlSanitizer::EMBED_HOSTS` in DEVELOPER_MANUAL.md §5, Security Practices). Map embeds on contact pages should use the shared `$contact_map_embed_url` variable, which is validated against the same allowlist before rendering.
+
 ---
 
 ## 5. How to Create a New Frontend Block

@@ -1,4 +1,5 @@
 <section class="block-team">
-    <h3>{{ $block->title }}</h3>
-    {!! $block->content !!}
+    @php($blockHtml = $block->content ?? ($data['text'] ?? ''))
+    <h3>{{ $block->title ?? ($data['title'] ?? '') }}</h3>
+    {!! sanitize_html(is_string($blockHtml) ? $blockHtml : '') !!}
 </section>

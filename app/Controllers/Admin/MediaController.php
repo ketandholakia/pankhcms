@@ -2,6 +2,7 @@
 
 namespace App\Controllers\Admin;
 
+use App\Core\Uploads;
 use App\Models\Media;
 use Exception;
 
@@ -14,16 +15,17 @@ class MediaController
         $type = $_GET['type'] ?? '';
         $date = $_GET['date'] ?? '';
         if ($search) {
-            $query->where(function ($q) use ($search) {
-                $q->where('original_name', 'like', "%$search%")
-                  ->orWhere('filename', 'like', "%$search%")
-                  ->orWhere('title', 'like', "%$search%")
-                  ->orWhere('alt', 'like', "%$search%")
-                  ->orWhere('description', 'like', "%$search%");
+            $like = '%' . escape_like((string) $search) . '%';
+            $query->where(function ($q) use ($like) {
+                $q->whereRaw("original_name LIKE ? ESCAPE '|'", [$like])
+                  ->orWhereRaw("filename LIKE ? ESCAPE '|'", [$like])
+                  ->orWhereRaw("title LIKE ? ESCAPE '|'", [$like])
+                  ->orWhereRaw("alt LIKE ? ESCAPE '|'", [$like])
+                  ->orWhereRaw("description LIKE ? ESCAPE '|'", [$like]);
             });
         }
         if ($type) {
-            $query->where('mime_type', 'like', "$type%");
+            $query->whereRaw("mime_type LIKE ? ESCAPE '|'", [escape_like((string) $type) . '%']);
         }
         if ($date) {
             $query->whereDate('created_at', $date);
@@ -45,58 +47,45 @@ class MediaController
 
     public function upload(): void
     {
-        if (!isset($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
-            $this->jsonResponse(['error' => 'No file uploaded or upload error.'], 400);
-            return;
-        }
-        $file = $_FILES['file'];
-        if (!isset($file['tmp_name']) || !is_uploaded_file($file['tmp_name'])) {
-            $this->jsonResponse(['error' => 'Invalid upload.'], 400);
-            return;
-        }
-
-        $maxBytes = 20 * 1024 * 1024; // 20MB
-        if (!empty($file['size']) && (int)$file['size'] > $maxBytes) {
-            $this->jsonResponse(['error' => 'File too large.'], 413);
+        // Validation and storage rules live in App\Core\Uploads ("media"
+        // profile: images + PDF, 20 MB, images must decode).
+        $file = $_FILES['file'] ?? null;
+        $stored = Uploads::store($file, 'media');
+        if (!$stored['ok']) {
+            $this->jsonResponse(['error' => $stored['error'] . '.'], $stored['status']);
             return;
         }
 
-        $finfo = new \finfo(FILEINFO_MIME_TYPE);
-        $mimeType = (string)($finfo->file($file['tmp_name']) ?: '');
-
-        $allowed = [
-            'image/jpeg' => 'jpg',
-            'image/png' => 'png',
-            'image/gif' => 'gif',
-            'image/webp' => 'webp',
-            'application/pdf' => 'pdf',
-        ];
-
-        if (!isset($allowed[$mimeType])) {
-            $this->jsonResponse(['error' => 'Unsupported file type.'], 400);
+        try {
+            $media = self::recordUpload($file, $stored);
+        } catch (\Throwable $e) {
+            @unlink($stored['path']);
+            error_log('Media upload: failed to create media record: ' . $e->getMessage());
+            $this->jsonResponse(['error' => 'Failed to save.'], 500);
             return;
         }
-
-        $ext = $allowed[$mimeType];
-        $filename = bin2hex(random_bytes(16)) . '.' . $ext;
-
-        $targetDir = dirname(__DIR__, 3) . '/public/uploads/media/';
-        if (!is_dir($targetDir)) {
-            mkdir($targetDir, 0755, true);
-        }
-        $targetPath = $targetDir . $filename;
-        if (!move_uploaded_file($file['tmp_name'], $targetPath)) {
-            $this->jsonResponse(['error' => 'Failed to move uploaded file.'], 500);
-            return;
-        }
-        $media = Media::create([
-            'filename' => $filename,
-            'original_name' => isset($file['name']) ? substr((string)$file['name'], 0, 255) : null,
-            'mime_type' => $mimeType,
-            'size' => isset($file['size']) ? (int)$file['size'] : null,
-            'url' => '/uploads/media/' . $filename,
-        ]);
         $this->jsonResponse(['success' => true, 'media' => $media], 201);
+    }
+
+    /**
+     * Create the media-library row for a file stored by
+     * App\Core\Uploads::store(), so it is listed in the media grid and
+     * covered by the "still in use" delete guard. Shared by
+     * MediaController::upload() and the editor image endpoint
+     * (UploadController).
+     *
+     * @param array $file   the $_FILES entry (for the original name)
+     * @param array $stored a successful Uploads::store() result
+     */
+    public static function recordUpload(array $file, array $stored): Media
+    {
+        return Media::create([
+            'filename' => $stored['filename'],
+            'original_name' => isset($file['name']) ? substr((string) $file['name'], 0, 255) : null,
+            'mime_type' => $stored['mime'],
+            'size' => $stored['size'],
+            'url' => $stored['url'],
+        ]);
     }
 
     public function delete($id): void
@@ -119,9 +108,23 @@ class MediaController
             return;
         }
 
-        $filePath = __DIR__ . '/../../../public' . $media->url;
-        if (file_exists($filePath)) {
-            unlink($filePath);
+        // Resolve the file from the stored filename; the base directory
+        // comes from the media URL prefix — editor uploads live in
+        // public/uploads/editor/, everything else in public/uploads/media/.
+        // Never trust the stored path directly: verify with realpath
+        // containment before unlinking.
+        $url = (string) $media->url;
+        if (str_starts_with($url, '/uploads/editor/')) {
+            $mediaDir = dirname(__DIR__, 3) . '/public/uploads/editor/';
+        } else {
+            $mediaDir = dirname(__DIR__, 3) . '/public/uploads/media/';
+        }
+        $dirReal = realpath($mediaDir);
+        $fileReal = $dirReal === false
+            ? false
+            : realpath($mediaDir . basename((string) $media->filename));
+        if ($fileReal !== false && is_file($fileReal) && str_starts_with($fileReal, $dirReal . DIRECTORY_SEPARATOR)) {
+            unlink($fileReal);
         }
         $media->delete();
         \App\Middleware\PageCache::clear();
@@ -237,16 +240,17 @@ class MediaController
         $type = $_GET['type'] ?? '';
         $date = $_GET['date'] ?? '';
         if ($search) {
-            $query->where(function ($q) use ($search) {
-                $q->where('original_name', 'like', "%$search%")
-                  ->orWhere('filename', 'like', "%$search%")
-                  ->orWhere('title', 'like', "%$search%")
-                  ->orWhere('alt', 'like', "%$search%")
-                  ->orWhere('description', 'like', "%$search%");
+            $like = '%' . escape_like((string) $search) . '%';
+            $query->where(function ($q) use ($like) {
+                $q->whereRaw("original_name LIKE ? ESCAPE '|'", [$like])
+                  ->orWhereRaw("filename LIKE ? ESCAPE '|'", [$like])
+                  ->orWhereRaw("title LIKE ? ESCAPE '|'", [$like])
+                  ->orWhereRaw("alt LIKE ? ESCAPE '|'", [$like])
+                  ->orWhereRaw("description LIKE ? ESCAPE '|'", [$like]);
             });
         }
         if ($type) {
-            $query->where('mime_type', 'like', "$type%");
+            $query->whereRaw("mime_type LIKE ? ESCAPE '|'", [escape_like((string) $type) . '%']);
         }
         if ($date) {
             $query->whereDate('created_at', $date);

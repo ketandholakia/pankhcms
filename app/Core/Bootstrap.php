@@ -138,7 +138,10 @@ class Bootstrap
         $twitterCard = 'summary_large_image';
         $twitterSite = '';
         $seoDefaultKeywords = '';
-        $contactMapEmbedUrl = 'https://maps.google.com/maps?q=New%20York,%20USA&output=embed';
+        // Maps embed URL in the www.google.com/maps/embed form — the only
+        // shape HtmlSanitizer's embed allowlist accepts (the legacy
+        // maps.google.com/maps?q=...&output=embed form fails it).
+        $contactMapEmbedUrl = 'https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d12097.0!2d-74.0059728!3d40.7127778!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x0%3A0x0!2sNew%20York%2C%20USA!5e0!3m2!1sen!2sus!4v1700000000000';
 
         // One query for every setting (settings_all() is cached per request
         // and falls back to built-in defaults when the table is missing).
@@ -171,6 +174,14 @@ class Bootstrap
         $twitterSite = $pick($settings, 'twitter_site') ?: $twitterSite;
         $seoDefaultKeywords = $pick($settings, 'default_meta_keywords', 'seo_default_keywords') ?: $seoDefaultKeywords;
         $contactMapEmbedUrl = $pick($settings, 'contact_map_embed_url') ?: $contactMapEmbedUrl;
+
+        // Render-time safety net: the shared value ends up in theme
+        // <iframe>s. A stored URL that no longer passes the embed
+        // allowlist renders as "no map" instead of a frame pointing
+        // somewhere unknown.
+        if ($contactMapEmbedUrl !== '' && !\App\Core\HtmlSanitizer::isAllowedEmbedUrl($contactMapEmbedUrl)) {
+            $contactMapEmbedUrl = '';
+        }
 
         $blade->share('site_title', $siteTitle);
         $blade->share('site_description', $siteDescription);

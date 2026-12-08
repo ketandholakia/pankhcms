@@ -102,6 +102,13 @@ PankhCMS is a lightweight, simple, and extensible PHP Content Management System 
 - Error pages show a generic 500 in production; full exception details are written to `storage/logs/` (and only rendered when `APP_DEBUG=true`).
 - There are **no default admin credentials** — the administrator account is created by you during installation.
 
+### Production checklist
+
+- **Delete `public/install/`** after setup (the `public/install/lock` file alone is not enough — remove the whole directory so the installer code is unreachable).
+- **Never serve `storage/`** from the web server: it holds logs, caches and database backups. Point the document root at `public/` only, and add a deny rule for `storage/` if your vhost covers more than that directory.
+- **Set `APP_DEBUG=false`** in `.env` so exception details never render to visitors.
+- Run the latest migrations once after deploying (`php scripts/migrate.php`).
+
 ## 🔒 Security
 
 PankhCMS is built with security in mind, incorporating several protections:

@@ -4,9 +4,9 @@
 @php
     $heroIntroText = setting('hero_intro_text', 'Transforming ideas into powerful digital solutions with cutting-edge technology.');
     $primaryLabel = setting('hero_primary_cta_label', 'Get Started');
-    $primaryUrl = setting('hero_primary_cta_url', '/contact-us');
+    $primaryUrl = safe_url(setting('hero_primary_cta_url', '/contact-us'));
     $secondaryLabel = setting('hero_secondary_cta_label', 'View Projects');
-    $secondaryUrl = setting('hero_secondary_cta_url', '/projects');
+    $secondaryUrl = safe_url(setting('hero_secondary_cta_url', '/projects'));
     $usableSlides = collect($sliders ?? [])->filter(function ($slide) {
         return !isset($slide->active) || (int) $slide->active === 1;
     })->values();

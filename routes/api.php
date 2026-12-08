@@ -3,7 +3,8 @@
 Flight::group('/api/v1', function () {
 
     Flight::route('GET /status', function () {
-        Flight::json(['status' => 'ok', 'version' => '1.0.0']);
+        $config = Flight::get('config') ?: [];
+        Flight::json(['status' => 'ok', 'version' => $config['version'] ?? '1.0.0']);
     });
 
     // Content API

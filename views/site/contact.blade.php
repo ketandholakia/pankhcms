@@ -44,9 +44,9 @@
       </div>
 
       <div class="field">
-        <label class="label">Spam check: what is {{ $captcha_a }} + {{ $captcha_b }}?</label>
+        <label class="label" id="captchaLabel" for="captcha">Spam check: what is {{ $captcha_a }} + {{ $captcha_b }}?</label>
         <div class="control">
-          <input class="input" type="text" name="captcha" inputmode="numeric" pattern="[0-9]*" required>
+          <input class="input" type="text" name="captcha" id="captcha" inputmode="numeric" pattern="[0-9]*" required>
         </div>
       </div>
 
@@ -75,6 +75,21 @@ document.getElementById('contactForm')
   });
 
   const data = await res.json();
+
+  // Every response may carry a fresh captcha question (after a wrong
+  // guess, and after a successful send). Update the label via
+  // textContent with Number()-cast values — never raw HTML — and clear
+  // the answer field.
+  if (data.captcha && Number.isFinite(Number(data.captcha.a)) && Number.isFinite(Number(data.captcha.b))) {
+    const label = document.getElementById('captchaLabel');
+    if (label) {
+      label.textContent = 'Spam check: what is ' + Number(data.captcha.a) + ' + ' + Number(data.captcha.b) + '?';
+    }
+    const captchaInput = this.querySelector('[name="captcha"]');
+    if (captchaInput) {
+      captchaInput.value = '';
+    }
+  }
 
   if (res.ok && data.success) {
     status.innerHTML = '<div class="notification is-success">Message sent! We will get back to you shortly.</div>';

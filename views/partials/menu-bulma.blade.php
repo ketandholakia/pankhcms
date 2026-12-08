@@ -3,7 +3,7 @@
 @foreach($items as $item)
 
 <li>
-    <a href="{{ $item->url ?: '/' . ($item->page->slug ?? '') }}">
+    <a href="{{ safe_url($item->url ?: '/' . ($item->page->slug ?? '')) }}">
         {{ $item->title }}
     </a>
 

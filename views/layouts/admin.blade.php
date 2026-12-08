@@ -192,7 +192,7 @@
         };
     }
 
-    // Auto-add CSRF header for XMLHttpRequest (TinyMCE uploads, etc.)
+    // Auto-add CSRF header for XMLHttpRequest (editor uploads, etc.)
     if (window.XMLHttpRequest && window.CSRF_TOKEN) {
         const origOpen = XMLHttpRequest.prototype.open;
         const origSend = XMLHttpRequest.prototype.send;

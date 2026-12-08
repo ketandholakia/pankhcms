@@ -14,8 +14,8 @@
                 @if(!empty($slide->caption))
                     <p class="text-xl font-semibold">{{ $slide->caption }}</p>
                 @endif
-                @if(!empty($slide->link))
-                    <a href="{{ $slide->link }}" class="inline-block mt-2 px-4 py-2 bg-white text-gray-900 rounded text-sm font-medium hover:bg-gray-200 transition">Learn More</a>
+                @if(!empty($slide->link) && safe_url($slide->link) !== '#')
+                    <a href="{{ safe_url($slide->link) }}" class="inline-block mt-2 px-4 py-2 bg-white text-gray-900 rounded text-sm font-medium hover:bg-gray-200 transition">Learn More</a>
                 @endif
             </div>
             @endif

@@ -73,4 +73,29 @@ class SecurityHeaders
 
         return 'max-age=' . $maxAge . ($includeSubDomains ? '; includeSubDomains' : '');
     }
+
+    /**
+     * The Content-Security-Policy for the admin panel. 'unsafe-inline'
+     * covers the bundled page-builder editor and the inline admin views; the
+     * Tailwind Play CDN hosts the style engine the bundled admin views
+     * load (<script src="https://cdn.tailwindcss.com">), so it must be
+     * allowlisted in script-src or every admin page renders unstyled.
+     * frame-src mirrors HtmlSanitizer's embed allowlist (the three embed
+     * services = five exact origins) so admin previews of allowed embeds
+     * render. CSP_EXTRA_SCRIPT_SRC appends additional script sources
+     * (space/comma-separated) for operators embedding extra scripts;
+     * bundling Tailwind locally instead is the way to drop the CDN.
+     */
+    public static function adminContentSecurityPolicy(): string
+    {
+        $extra = trim((string) env('CSP_EXTRA_SCRIPT_SRC', ''));
+        if ($extra !== '') {
+            $extra = ' ' . implode(' ', array_filter(array_map('trim', preg_split('/[\s,]+/', $extra) ?: [])));
+        }
+
+        return "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com{$extra}; "
+            . "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; "
+            . "connect-src 'self'; frame-src 'self' https://www.youtube.com https://youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://www.google.com; "
+            . "object-src 'none'; base-uri 'self'; form-action 'self'";
+    }
 }

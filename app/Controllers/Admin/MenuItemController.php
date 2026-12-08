@@ -17,7 +17,7 @@ class MenuItemController
     private const RULES = [
         'menu_id' => ['required' => true],
         'title'   => ['required' => true, 'max' => 150],
-        'url'     => ['required' => false, 'max' => 2048],
+        'url'     => ['required' => false, 'max' => 2048, 'safe_url' => true],
     ];
 
     // -------------------------------------------------------------------------
@@ -65,7 +65,7 @@ class MenuItemController
         }
     }
 
-    public function update(int $id): void
+    public function update($id): void
     {
         $item  = $this->findOrAbort($id);
         $input = $this->getValidatedInput(isUpdate: true);
@@ -98,7 +98,7 @@ class MenuItemController
         }
     }
 
-    public function move(int $id): void
+    public function move($id): void
     {
         $item      = $this->findOrAbort($id);
         $direction = $this->rawInput()['direction'] ?? null;
@@ -129,7 +129,7 @@ class MenuItemController
         }
     }
 
-    public function destroy(int $id): void
+    public function destroy($id): void
     {
         $item = $this->findOrAbort($id);
 
@@ -180,6 +180,10 @@ class MenuItemController
 
             if (isset($rules['max']) && $value !== null && strlen((string) $value) > $rules['max']) {
                 $errors[] = "'{$field}' must not exceed {$rules['max']} characters.";
+            }
+
+            if (isset($rules['safe_url']) && $value !== null && $value !== '' && !\App\Core\HtmlSanitizer::isSafeUrl((string) $value)) {
+                $errors[] = "'{$field}' must be a relative URL or use a safe scheme (http, https, mailto, tel).";
             }
 
             if (isset($rules['allowed']) && $value !== null && !in_array($value, $rules['allowed'], strict: true)) {

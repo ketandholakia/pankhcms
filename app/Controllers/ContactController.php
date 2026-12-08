@@ -15,11 +15,28 @@ class ContactController
         session_init();
 
         // Math captcha; the expected answer lives only in the session.
+        $captcha = self::issueCaptcha();
+
+        echo Flight::get('blade')->render('site.contact', [
+            'captcha_a' => $captcha['a'],
+            'captcha_b' => $captcha['b'],
+        ]);
+    }
+
+    /**
+     * Create a fresh math captcha question and remember the expected
+     * answer in the session. Called by show() and after every submission
+     * attempt (failed or successful) so each question can be answered at
+     * most once — a wrong guess cannot be retried against the same
+     * question, and a spent question is replaced immediately.
+     */
+    private static function issueCaptcha(): array
+    {
         $a = random_int(1, 9);
         $b = random_int(1, 9);
         $_SESSION['contact_captcha_expected'] = (string) ($a + $b);
 
-        echo Flight::get('blade')->render('site.contact', ['captcha_a' => $a, 'captcha_b' => $b]);
+        return ['a' => $a, 'b' => $b];
     }
 
     /**
@@ -32,6 +49,15 @@ class ContactController
         $request = Flight::request();
         $data = $request->data;
 
+        // Array values would fatal the string handling below (trim() on
+        // an array throws a TypeError) — reject them with a clean 422.
+        foreach (['name', 'email', 'subject', 'message', 'captcha', 'website'] as $field) {
+            if (isset($data->{$field}) && is_array($data->{$field})) {
+                Flight::json(['error' => 'Invalid submission.'], 422);
+                return;
+            }
+        }
+
         $errors = [];
 
         $ip = client_ip();
@@ -42,6 +68,12 @@ class ContactController
             return;
         }
 
+        $name = trim((string) ($data->name ?? ''));
+        $email = trim((string) ($data->email ?? ''));
+        $subject = trim((string) ($data->subject ?? ''));
+        $message = trim((string) ($data->message ?? ''));
+        $providedCaptcha = trim((string) ($data->captcha ?? ''));
+
         if (!empty($data->website)) {
             // Honeypot filled in — treat as spam but stay silent about it.
             self::registerHit($ip);
@@ -49,25 +81,49 @@ class ContactController
             return;
         }
 
-        if (empty($data->name)) {
+        if ($name === '') {
             $errors[] = 'Name is required.';
         }
-        if (empty($data->email) || !filter_var($data->email, FILTER_VALIDATE_EMAIL)) {
+        if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $errors[] = 'A valid email address is required.';
         }
-        if (empty($data->message)) {
+        if ($message === '') {
             $errors[] = 'A message is required.';
         }
 
+        // Max lengths keep stored messages (and notification emails)
+        // bounded.
+        if (mb_strlen($name) > 100) {
+            $errors[] = 'Name must not exceed 100 characters.';
+        }
+        if (mb_strlen($email) > 254) {
+            $errors[] = 'Email must not exceed 254 characters.';
+        }
+        if (mb_strlen($subject) > 200) {
+            $errors[] = 'Subject must not exceed 200 characters.';
+        }
+        if (mb_strlen($message) > 5000) {
+            $errors[] = 'Message must not exceed 5000 characters.';
+        }
+
         $expectedCaptcha = isset($_SESSION['contact_captcha_expected']) ? (string) $_SESSION['contact_captcha_expected'] : '';
-        $providedCaptcha = trim((string) ($data->captcha ?? ''));
+        $captchaFailed = false;
         if ($expectedCaptcha === '' || $providedCaptcha === '' || !hash_equals($expectedCaptcha, $providedCaptcha)) {
+            $captchaFailed = true;
             $errors[] = 'Captcha answer is incorrect.';
         }
 
         if (!empty($errors)) {
             self::registerHit($ip);
-            Flight::json(['error' => implode(' ', $errors)], 422);
+
+            $response = ['error' => implode(' ', $errors)];
+            if ($captchaFailed) {
+                // The old question is burned either way — hand back a
+                // fresh one so the form stays usable without a reload.
+                $response['captcha'] = self::issueCaptcha();
+            }
+
+            Flight::json($response, 422);
             return;
         }
 
@@ -86,26 +142,28 @@ class ContactController
             : \App\Core\VisitTracker::anonymizeIp($ip);
 
         ContactMessage::create([
-            'name'       => trim($data->name),
-            'email'      => trim($data->email),
-            'subject'    => trim($data->subject ?? ''),
-            'message'    => trim($data->message),
+            'name'       => $name,
+            'email'      => $email,
+            'subject'    => $subject,
+            'message'    => $message,
             'ip'         => $storedIp !== '' ? $storedIp : $ip,
-            'user_agent' => $request->user_agent,
+            'user_agent' => (string) ($request->user_agent ?? ''),
         ]);
 
         self::sendContactNotificationEmail(
-            trim((string) $data->name),
-            trim((string) $data->email),
-            trim((string) ($data->subject ?? '')),
-            trim((string) $data->message),
-            (string) ($request->ip ?? ''),
+            $name,
+            $email,
+            $subject,
+            $message,
+            $ip,
             (string) ($request->user_agent ?? '')
         );
 
-        unset($_SESSION['contact_captcha_expected']);
+        // The question just answered is spent; issue the next one now so
+        // the success JSON can carry it to the form without a reload.
+        $freshCaptcha = self::issueCaptcha();
 
-        Flight::json(['success' => true]);
+        Flight::json(['success' => true, 'captcha' => $freshCaptcha]);
     }
 
     /**

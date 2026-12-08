@@ -34,6 +34,14 @@
 				<div class="mb-4 rounded border border-red-300 bg-red-50 text-red-800 px-4 py-2">
 					Invalid favicon file type. Allowed types: ICO, PNG, SVG.
 				</div>
+			@elseif($_GET['status'] === 'invalid-url')
+				<div class="mb-4 rounded border border-red-300 bg-red-50 text-red-800 px-4 py-2">
+					One of the CTA URLs was not saved: only http, https, mailto, tel or relative URLs are allowed.
+				</div>
+			@elseif($_GET['status'] === 'invalid-map-url')
+				<div class="mb-4 rounded border border-red-300 bg-red-50 text-red-800 px-4 py-2">
+					The map embed URL was not saved: only Google Maps embed URLs (https://www.google.com/maps/embed?...) are allowed. The previously saved value is still in use.
+				</div>
 			@endif
 		@endif
 		<div class="grid grid-cols-1 md:grid-cols-2 gap-4">

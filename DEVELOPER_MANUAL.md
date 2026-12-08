@@ -19,6 +19,7 @@ PankhCMS is structured to keep the core small while allowing robust extensions v
   - `app/Core/PluginManager.php` — Discovers and boots active plugins, managing their lifecycle (`activate`, `deactivate`, `uninstall`).
   - `app/Core/BasePlugin.php` — Base class plugins should extend.
   - `app/Core/Hooks.php` & `app/Core/Event.php` — Extension points and event dispatcher.
+  - `app/Helpers/functions.php` — Loader for the global helper functions (composer `files` autoload). The helpers live in topic files beside it: `core.php` (env, paths, translation), `content.php` (slugs, sanitizing, menu trees), `security.php` (client IP, password policy, sessions, CSRF), `login_throttle.php`, `settings.php`, `theme.php` (assets, views, block rendering) and `seo.php`. Add a new helper to the matching topic file inside an `if (!function_exists('name'))` guard naming that same function; `HelperFilesTest` enforces this.
 - `views/` — Global Blade templates and admin interface views.
 - `public/` — Web server entry point (`index.php`) and published assets.
 - `database/` — Migration and seed scripts.
@@ -95,6 +96,12 @@ AdminMenu::add([
 logs) any plugin directory whose manifest is invalid or incomplete —
 such plugins never boot and never appear in the admin list.
 
+Only plugins marked active in the `plugins` table boot. If that table
+is missing or cannot be read, `PluginManager::getActivePlugins()`
+returns an empty list (and logs why) — plugin loading fails closed,
+so a deactivated plugin on disk never runs because of a database
+problem.
+
 #### Shipped Plugins
 
 - **Search** (`plugins/Search`) — provides `GET /search`. Results are
@@ -160,13 +167,29 @@ When contributing to core or building plugins, adhere to these standards:
 PankhCMS is heavily focused on security. Any code you write (core or plugin) must comply with these rules:
 
 - **Password Storage:** Always use `password_hash()` for storing passwords. The system relies on strong hashing (BCrypt/Argon2).
-- **File Uploads:** Never trust user uploads. Validate file uploads with MIME sniffing and extension mapping. Ensure uploaded files are not executable by the web server.
+- **File Uploads:** Never trust user uploads. Store every upload through `App\Core\Uploads::store($_FILES['field'], '<profile>')` — never call `move_uploaded_file()` or sniff types yourself (a test fails if any other file under `app/` does). The service sniffs the type from the file contents, enforces the profile's allowlist and size cap, requires images to decode, and writes a random filename under `public/uploads/<dir>/`. Profiles (`editor`, `media`, `slider`, `logo`, `favicon`) live in `Uploads::PROFILES`; add one there for a new upload location. On failure the result carries a machine-readable `code` (`Uploads::ERR_*`), an HTTP `status` and a short `error` message. Ensure uploaded files are not executable by the web server.
 - **CSRF Protection:** Use CSRF tokens in all forms and AJAX requests. The core admin panel handles this automatically for standard routes.
 - **Session Hardening:** Rely on the core `session_init()` helper to enforce secure session settings (e.g., `SameSite=Lax`, strict mode).
 - **Rate Limiting:** Protect sensitive endpoints (like login forms) with rate limiting and exponential backoff mechanisms.
 - **Input/Output:** Validate all incoming input. Escape output in Blade templates using `{{ $var }}` (which runs `htmlspecialchars`). Use `{!! $var !!}` ONLY when you are absolutely certain the HTML is safe and sanitized.
 - **HTML Sanitization:** All untrusted rich-text HTML (page blocks, global blocks, contact fields that render as HTML) must pass through `sanitize_html()` / `App\Core\HtmlSanitizer` — an allowlist sanitizer that strips scripts, event handlers, and unsafe URL schemes (only `http`, `https`, `mailto`, `tel` and relative URLs survive). It runs automatically when page and global-block content is saved in the admin.
 - **No eval():** Global blocks are NOT compiled as Blade. Block content stored as a string is rendered through `render_string_block()`, which supports a small placeholder whitelist — `{{ setting('key') }}` — and sanitizes the result. Raw PHP, `@php` blocks, `@include` and other Blade directives in block content are never executed.
+- **Iframe embeds:** The sanitizer allows `<iframe>` only for narrowly scoped embed providers — YouTube, Vimeo and Google Maps. Everything else about an iframe (any other host, non-https scheme, wrong path, user info, non-default ports, `srcdoc`, extra attributes, child nodes) is removed. Allowed embeds keep only `src`, `title`, `width`, `height` and `allowfullscreen`; `loading="lazy"`, `referrerpolicy="strict-origin-when-cross-origin"` and a fixed `sandbox` attribute are always forced.
+
+  The allowlist lives in `App\Core\HtmlSanitizer::EMBED_HOSTS` — a map of exact lowercased host to required path prefix:
+
+  ```php
+  private const EMBED_HOSTS = [
+      'www.youtube.com' => '/embed/',
+      'youtube.com' => '/embed/',
+      'www.youtube-nocookie.com' => '/embed/',
+      'player.vimeo.com' => '/video/',
+      'www.google.com' => '/maps/embed',
+  ];
+  ```
+
+  To add a provider, add an entry here **and** mirror the host in `SecurityHeaders::adminContentSecurityPolicy()`'s `frame-src` so admin previews keep rendering. Reuse `HtmlSanitizer::isAllowedEmbedUrl(string $url): bool` wherever a URL is about to be rendered into an iframe (the `contact_map_embed_url` setting validates against it on save and again when shared to views). The admin CSP's `frame-src` must stay in sync or embed previews break in the editor.
+- **No forms in blocks:** `<form>` is always stripped from block content — a live form inside an arbitrary block would force sessions on anonymous page views and defeat the full-page cache (the cache skips pages containing CSRF or captcha fields). Contact functionality belongs on the dedicated `/contact` page; blocks that should lead there can link to `/contact` instead.
 
 ---
 
